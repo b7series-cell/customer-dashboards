@@ -17,7 +17,7 @@ Anyone can download the encrypted files, so use long passwords for real customer
 
 ```
 pip install cryptography
-python tools/make_client_data.py "ONE CALL MGMT, LLC" onecall      # reads C:\Claude\Ads\*.csv
+python tools/make_client_data.py "ONE CALL MGMT, LLC" onecall      # reads C:\Claude\Ads\*.csv (Google, Meta, GA4)
 python tools/add_user.py <username> private/onecall.json            # asks for the password
 ```
 

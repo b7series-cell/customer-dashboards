@@ -71,7 +71,7 @@ footer{margin-top:32px;font-size:12px;color:var(--muted)}
   <header class="top">
     <div>
       <h1 id="client">—</h1>
-      <p class="muted small" style="margin:4px 0 0">Google Ads and website results. <span id="newest"></span></p>
+      <p class="muted small" style="margin:4px 0 0">Ad and website results. <span id="newest"></span></p>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
       <div class="seg" role="group" aria-label="Date range">
@@ -82,7 +82,7 @@ footer{margin-top:32px;font-size:12px;color:var(--muted)}
     </div>
   </header>
   <div id="body"></div>
-  <footer>Numbers come straight from Google Ads and Google Analytics. Leads are calls and form fills that Google Ads counts as conversions; partial numbers happen when Google splits credit for one lead between clicks.</footer>
+  <footer>Numbers come straight from Google Ads, Meta (Facebook and Instagram) and Google Analytics. Leads are the calls, forms and messages each ad platform counts; partial numbers happen when Google splits credit for one lead between clicks.</footer>
 </div>
 
 <script>
@@ -192,7 +192,11 @@ function start(data){
 
 function render(){
   const ads = T("ads_daily"), site = T("site_daily");
-  const adEnd = ads.reduce((m,r)=>r.date>m?r.date:m,""), siteEnd = site.reduce((m,r)=>r.date>m?r.date:m,"");
+  const gAds = ads.filter(r => r.platform !== "Meta"), mAds = ads.filter(r => r.platform === "Meta");
+  const newest = rows => rows.reduce((m,r)=>r.date>m?r.date:m,"");
+  const siteEnd = newest(site);
+  // Google data lags a day; Meta-only customers use the website's newest day so quiet weeks still count.
+  const adEnd = gAds.length ? newest(gAds) : (siteEnd || newest(ads));
   $("#newest").textContent = `Ads data through ${fmtDate(adEnd)}, website data through ${fmtDate(siteEnd)}.`;
   const cur = inRange(ads, adEnd, DAYS), prev = inRange(ads, adEnd, DAYS, 1);
   const earliest = ads.reduce((m,r)=>r.date<m?r.date:m,"9999");
@@ -214,16 +218,22 @@ function render(){
   </div>`;
 
   // weekly chart over the whole history
-  const weeks = groupBy(ads, r=>weekKey(r.date), ["spend","conversions","clicks"]).sort((x,y)=>x.key<y.key?-1:1);
-  const sweeks = groupBy(site, r=>weekKey(r.date), ["sessions","engaged_sessions"]).sort((x,y)=>x.key<y.key?-1:1);
+  // Every week from the first day of data to the newest, with zeros for weeks with no spend.
+  const allWeeks = (rows, end, fields) => { const g = new Map(groupBy(rows, r=>weekKey(r.date), fields).map(w=>[w.key,w])); const out = [];
+    if (!rows.length) return out;
+    for (let w = weekKey(rows.reduce((m,r)=>r.date<m?r.date:m,"9999")); w <= end; w = addDays(w, 7)) out.push(g.get(w) || Object.fromEntries([["key",w], ...fields.map(f=>[f,0])]));
+    return out; };
+  const weeks = allWeeks(ads, adEnd, ["spend","conversions","clicks"]);
+  const sweeks = allWeeks(site, siteEnd, ["sessions","engaged_sessions"]);
   h += `<div class="grid2">
     <div class="card chart"><h2>Spend and leads by week</h2>${barLine(weeks,"spend","conversions",money,leads,"Spend","Leads")}<p class="note">All weeks we have, Sunday to Saturday. The newest week may be partial.</p></div>
     <div class="card chart"><h2>Website visits by week</h2>${barLine(sweeks,"sessions","engaged_sessions",int,int,"Visits","Engaged visits")}<p class="note">Engaged visits lasted 10+ seconds, viewed 2+ pages or led to a call or form.</p></div>
   </div>`;
 
+  if (gAds.length) {
   // campaigns
-  const camps = groupBy(cur, "campaign", ["spend","impressions","clicks","conversions"]).sort((x,y)=>y.spend-x.spend);
-  h += `<h2 class="sec">Ads</h2><div class="card full"><h2>Campaigns</h2>${table(["Campaign","Spend","Impressions","Clicks","Click rate","Leads","Cost per lead"],
+  const camps = groupBy(cur.filter(r => r.platform !== "Meta"), "campaign", ["spend","impressions","clicks","conversions"]).sort((x,y)=>y.spend-x.spend);
+  h += `<h2 class="sec">Google Ads</h2><div class="card full"><h2>Campaigns</h2>${table(["Campaign","Spend","Impressions","Clicks","Click rate","Leads","Cost per lead"],
     camps.map(c=>[c.key, money(c.spend), int(c.impressions), int(c.clicks), c.impressions?pct(c.clicks/c.impressions):"—", leads(c.conversions), c.conversions?money(c.spend/c.conversions):"—"]))}</div>`;
 
   // lead types + devices
@@ -258,6 +268,27 @@ function render(){
       hm += `<td title="${esc(d[0]+d.slice(1).toLowerCase())} ${i%12||12}${i<12?"am":"pm"}: ${int(r.clicks)} clicks, ${leads(r.conversions)} leads" style="background:color-mix(in srgb, var(--accent) ${Math.round(r.clicks/hmax*100)}%, transparent)"></td>`; }
     hm += "</tr>"; }
   h += `<div class="card full"><h2>When people click the ads</h2>${hm}</tbody></table></div><p class="note">Darker means more clicks. Last 90 days, whichever range is picked above. Hover a square for the numbers.</p></div>`;
+
+  }
+
+  // Meta (Facebook and Instagram)
+  if (mAds.length) {
+    const mc = groupBy(cur.filter(r => r.platform === "Meta"), "campaign", ["spend","impressions","clicks","conversions"]).sort((x,y)=>y.spend-x.spend);
+    const ma = groupBy(inRange(T("meta_ads"), adEnd, DAYS), r => r.ad + "\u0000" + r.campaign, ["spend","impressions","clicks","calls","messages","leads"]).sort((x,y)=>y.spend-x.spend).slice(0,20);
+    const lastMeta = newest(mAds);
+    h += `<h2 class="sec">Facebook and Instagram ads</h2>`;
+    if (lastMeta < addDays(adEnd, -DAYS+1)) h += `<p class="note" style="margin:-4px 0 12px">No Facebook or Instagram ads ran in this period. The last ad spend was on ${esc(fmtDate(lastMeta))}; pick "Last 90 days" to see it.</p>`;
+    h += `<div class="card full"><h2>Campaigns</h2>${table(["Campaign","Spend","Impressions","Clicks","Click rate","Leads","Cost per lead"],
+      mc.map(c=>[c.key, money(c.spend), int(c.impressions), int(c.clicks), c.impressions?pct(c.clicks/c.impressions):"—", leads(c.conversions), c.conversions?money(c.spend/c.conversions):"—"]))}<p class="note">Leads on Facebook and Instagram are form leads, new message conversations and calls.</p></div>`;
+    h += `<div class="card full"><h2>Ads</h2>${table(["Ad","Spend","Impressions","Clicks","Calls","Messages","Form leads"],
+      ma.map(g=>{ const [ad, camp] = g.key.split("\u0000"); return [ad + "  (" + camp + ")", money(g.spend), int(g.impressions), int(g.clicks), int(g.calls), int(g.messages), int(g.leads)]; }))}</div>`;
+    const br = T("meta_breakdowns"), names = {"Age":"Age","Gender":"Gender","Platform":"Facebook or Instagram","Placement":"Where the ad showed"};
+    const kinds = [...new Set(br.map(r=>r.breakdown))];
+    if (kinds.length) {
+      h += `<div class="grid2">` + kinds.map(kd => { const rows = br.filter(r=>r.breakdown===kd).sort((x,y)=>y.spend-x.spend).slice(0,10);
+        return `<div class="card"><h2>${esc(names[kd]||kd)}</h2>${table([names[kd]||kd,"Spend","Clicks","Leads",""], rows.map(r=>[String(r.value).replace(/_/g," "), money(+r.spend), int(+r.clicks), int((+r.leads||0)+(+r.messages||0)+(+r.calls||0)), +r.spend]), {bar:1})}<p class="note">Last 120 days, whichever range is picked above.</p></div>`; }).join("") + `</div>`;
+    }
+  }
 
   // website
   const ch = groupBy(inRange(T("site_channels"), siteEnd, DAYS), "channel_group", ["sessions","engaged_sessions","key_events"]).sort((x,y)=>y.sessions-x.sessions);

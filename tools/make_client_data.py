@@ -9,13 +9,14 @@ import csv, json, pathlib, sys, datetime as dt
 
 ADS = pathlib.Path(sys.argv[3] if len(sys.argv) > 3 else r"C:\Claude\Ads")
 FILES = {
-    "ads_daily": "google_daily.csv", "ad_pages": "google_pages.csv", "ad_places": "google_places.csv",
+    "ads_daily": ("google_daily.csv", "meta_daily.csv"), "ad_pages": "google_pages.csv", "ad_places": "google_places.csv",
     "lead_types": "gads_conv_actions.csv", "devices": "gads_device.csv", "hours": "gads_hour_day.csv",
     "search_terms": "gads_search_terms.csv", "pmax_terms": "gads_pmax_terms.csv",
     "site_daily": "ga_daily.csv", "site_channels": "ga_channels.csv", "site_ai": "ga_ai.csv",
     "site_pages": "ga_pages.csv", "site_cities": "ga_geo.csv",
+    "meta_ads": "meta_ads.csv", "meta_breakdowns": "meta_breakdowns.csv",
 }
-DROP = {"client", "account", "platform", "site", "country", "lat", "lon", "match_type", "status", "category", "channel_group_x"}
+DROP = {"client", "account", "site", "ad_id", "reach", "country", "lat", "lon", "match_type", "status", "category", "channel_group_x"}
 
 
 def num(v):
@@ -28,11 +29,14 @@ def num(v):
 
 def main(client, slug):
     out = {"client": client, "made": dt.date.today().isoformat()}
-    for key, name in FILES.items():
-        with open(ADS / name, encoding="utf-8-sig") as fh:
-            rows = list(csv.DictReader(fh))
-        col = "client" if rows and "client" in rows[0] else "account"
-        rows = [r for r in rows if r.get(col) == client]
+    for key, names in FILES.items():
+        rows = []
+        for name in (names if isinstance(names, tuple) else (names,)):
+            if not (ADS / name).exists():
+                print("missing", name)
+                continue
+            with open(ADS / name, encoding="utf-8-sig") as fh:
+                rows += [r for r in csv.DictReader(fh) if (r.get("client") or r.get("account")) == client]
         if key == "site_cities":
             rows = [r for r in rows if int(r["sessions"]) >= 2]
         cols = [c for c in (rows[0].keys() if rows else []) if c not in DROP]
