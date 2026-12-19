@@ -99,19 +99,42 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 
 async function sha256hex(t){const h=await crypto.subtle.digest("SHA-256",enc.encode(t));return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,"0")).join("")}
 
-async function unlock(user, pass){
-  user = user.trim().toLowerCase();
-  const id = (await sha256hex("dash-user:" + user)).slice(0, 24);
+// The derived key (never the password) is kept in sessionStorage so a refresh stays signed in.
+// It is gone when the tab closes or the person signs out.
+const SKEY = "studiocra-dash-session";
+async function fetchBox(id){
   const res = await fetch("data/" + id + ".json", {cache:"no-store"});
   if (!res.ok) throw new Error("bad");
-  const box = await res.json();
-  const base = await crypto.subtle.importKey("raw", enc.encode(user + "\n" + pass), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt:b64(box.salt), iterations:box.rounds}, base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+  return res.json();
+}
+async function openBox(box, key){
   let plain;
   try { plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(box.iv)}, key, b64(box.data)); }
   catch { throw new Error("bad"); }
   const text = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
   return JSON.parse(text);
+}
+async function unlock(user, pass){
+  user = user.trim().toLowerCase();
+  const id = (await sha256hex("dash-user:" + user)).slice(0, 24);
+  const box = await fetchBox(id);
+  const base = await crypto.subtle.importKey("raw", enc.encode(user + "\n" + pass), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt:b64(box.salt), iterations:box.rounds}, base, {name:"AES-GCM", length:256}, true, ["decrypt"]);
+  const data = await openBox(box, key);
+  try {
+    const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
+    sessionStorage.setItem(SKEY, JSON.stringify({id, key: btoa(String.fromCharCode(...raw))}));
+  } catch {}
+  return data;
+}
+async function resume(){
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(SKEY) || "null"); } catch {}
+  if (!saved || !saved.id || !saved.key) return null;
+  try {
+    const key = await crypto.subtle.importKey("raw", b64(saved.key), {name:"AES-GCM"}, false, ["decrypt"]);
+    return await openBox(await fetchBox(saved.id), key);
+  } catch { try { sessionStorage.removeItem(SKEY); } catch {} return null; }
 }
 
 $("#loginForm").addEventListener("submit", async e => {
@@ -125,7 +148,7 @@ $("#loginForm").addEventListener("submit", async e => {
     $("#err").textContent = err.message === "bad" ? "That username and password don't match." : "Couldn't open the dashboard. Please try again.";
   } finally { btn.disabled = false; btn.textContent = "Sign in"; }
 });
-$("#logout").addEventListener("click", () => location.reload());
+$("#logout").addEventListener("click", () => { try { sessionStorage.removeItem(SKEY); } catch {} location.reload(); });
 
 /* ---------- data helpers ---------- */
 let D, DAYS = 30;
@@ -194,6 +217,14 @@ function start(data){
   }));
   render();
 }
+
+// Pick up where a refresh left off; the sign-in box shows only if there is no saved session.
+(async () => {
+  $("#login").style.visibility = "hidden";
+  const data = await resume();
+  $("#login").style.visibility = "";
+  if (data) start(data);
+})();
 
 function render(){
   const ads = T("ads_daily"), site = T("site_daily");
