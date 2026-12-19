@@ -11,6 +11,7 @@
 @media (prefers-color-scheme:dark){:root{--bg:#1b1a18;--panel:#24231f;--line:#3a3833;--fg:#eceae4;--muted:#a19d94;--accent:#7fa8d1;--accent2:#e09a6b;--ok:#6cc08b;--bad:#e5806e}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+.resuming #login,.resuming #studiocra-penguin{visibility:hidden}
 .logo{display:block;background:#fff;border-radius:8px;padding:6px 10px;height:auto}
 #login .logo{width:100%;max-width:300px;align-self:center}
 header.top .logo{width:180px;margin-bottom:10px}
@@ -210,6 +211,7 @@ function table(head, rows, opts={}){
 function start(data){
   D = data;
   $("#login").hidden = true; $("#dash").hidden = false;
+  document.querySelectorAll("#studiocra-penguin").forEach(p => { p.hidden = true; });
   $("#client").textContent = D.client;
   document.title = D.client + " · Ads dashboard";
   document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
@@ -220,9 +222,10 @@ function start(data){
 
 // Pick up where a refresh left off; the sign-in box shows only if there is no saved session.
 (async () => {
-  $("#login").style.visibility = "hidden";
+  const root = document.documentElement;
+  root.classList.add("resuming");
   const data = await resume();
-  $("#login").style.visibility = "";
+  root.classList.remove("resuming");
   if (data) start(data);
 })();
 
